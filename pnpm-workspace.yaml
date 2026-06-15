@@ -1,0 +1,9 @@
+onlyBuiltDependencies:
+  - "@ast-grep/cli"
+lockfileIncludeTarballUrl: false
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - miaoda-sc-plugin
+  - miaoda-react-devkit
+allowBuilds:
+  esbuild: true

@@ -1,0 +1,382 @@
+import { useState, useEffect } from "react";
+import { useParams, useNavigate } from "react-router-dom";
+import { useAuth } from "miaoda-auth-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/hooks/use-toast";
+import { ArrowLeft, Trash2 } from "lucide-react";
+import { forumApi, profileApi, questionApi } from "@/db/api";
+import type { ForumPostWithProfile, ForumCommentWithProfile, Profile, Question } from "@/types/types";
+import { format } from "date-fns";
+import { zhCN } from "date-fns/locale";
+import { LatexRenderer } from "@/components/ui/latex-renderer";
+
+export default function ForumDetail() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const [post, setPost] = useState<ForumPostWithProfile | null>(null);
+  const [comments, setComments] = useState<ForumCommentWithProfile[]>([]);
+  const [newComment, setNewComment] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+  const [currentUserProfile, setCurrentUserProfile] = useState<Profile | null>(null);
+  const [referencedQuestion, setReferencedQuestion] = useState<Question | null>(null);
+
+  useEffect(() => {
+    if (id) {
+      loadPost();
+      loadComments();
+    }
+  }, [id]);
+
+  useEffect(() => {
+    if (user?.id) {
+      loadCurrentUserProfile();
+    }
+  }, [user]);
+
+  const loadCurrentUserProfile = async () => {
+    if (!user?.id) return;
+    try {
+      const profile = await profileApi.getProfile(user.id);
+      setCurrentUserProfile(profile);
+    } catch (error) {
+      console.error("加载用户信息失败:", error);
+    }
+  };
+
+  const loadPost = async () => {
+    if (!id) return;
+    try {
+      setIsLoading(true);
+      const data = await forumApi.getPost(id, user?.id);
+      setPost(data);
+
+      // 如果帖子引用了题目，加载题目详情
+      if (data?.referenced_question_id) {
+        try {
+          const question = await questionApi.getById(data.referenced_question_id);
+          setReferencedQuestion(question);
+        } catch (error) {
+          console.error("加载引用题目失败:", error);
+        }
+      }
+    } catch (error) {
+      console.error("加载帖子失败:", error);
+      toast({
+        title: "加载失败",
+        description: "无法加载帖子详情",
+        variant: "destructive"
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const loadComments = async () => {
+    if (!id) return;
+    try {
+      const data = await forumApi.getComments(id);
+      setComments(data);
+    } catch (error) {
+      console.error("加载评论失败:", error);
+    }
+  };
+
+  const handleAddComment = async () => {
+    if (!newComment.trim()) {
+      toast({
+        title: "请输入评论内容",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    if (!user?.id || !id) {
+      toast({
+        title: "请先登录",
+        variant: "destructive"
+      });
+      return;
+    }
+
+    try {
+      await forumApi.createComment({
+        post_id: id,
+        user_id: user.id,
+        content: newComment
+      });
+
+      toast({
+        title: "评论成功"
+      });
+
+      setNewComment("");
+      loadComments();
+    } catch (error) {
+      toast({
+        title: "评论失败",
+        description: "请稍后重试",
+        variant: "destructive"
+      });
+    }
+  };
+
+  const handleDeletePost = async () => {
+    if (!id) return;
+    
+    if (!confirm("确定要删除这个帖子吗？")) return;
+
+    try {
+      await forumApi.deletePost(id);
+      toast({
+        title: "删除成功"
+      });
+      navigate("/forum");
+    } catch (error) {
+      toast({
+        title: "删除失败",
+        description: "请稍后重试",
+        variant: "destructive"
+      });
+    }
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!confirm("确定要删除这条评论吗？")) return;
+
+    try {
+      await forumApi.deleteComment(commentId);
+      toast({
+        title: "删除成功"
+      });
+      loadComments();
+    } catch (error) {
+      toast({
+        title: "删除失败",
+        description: "请稍后重试",
+        variant: "destructive"
+      });
+    }
+  };
+
+  const canDeletePost = () => {
+    if (!user?.id || !post) return false;
+    return user.id === post.user_id || 
+           currentUserProfile?.role === 'admin' || 
+           currentUserProfile?.role === 'master';
+  };
+
+  const canDeleteComment = (comment: ForumCommentWithProfile) => {
+    if (!user?.id) return false;
+    return user.id === comment.user_id || 
+           currentUserProfile?.role === 'admin' || 
+           currentUserProfile?.role === 'master';
+  };
+
+  if (isLoading) {
+    return (
+      <div className="container mx-auto px-4 py-8 max-w-4xl">
+        <p className="text-center text-muted-foreground">加载中...</p>
+      </div>
+    );
+  }
+
+  if (!post) {
+    return (
+      <div className="container mx-auto px-4 py-8 max-w-4xl">
+        <p className="text-center text-muted-foreground">帖子不存在</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="container mx-auto px-4 py-8 max-w-4xl">
+      <Button
+        variant="ghost"
+        onClick={() => navigate("/forum")}
+        className="mb-4"
+      >
+        <ArrowLeft className="mr-2 h-4 w-4" />
+        返回论坛
+      </Button>
+
+      <Card className="mb-6">
+        <CardHeader>
+          <div className="flex items-start justify-between">
+            <div className="flex-1">
+              <div className="flex items-center gap-2 mb-4">
+                <CardTitle className="text-2xl">{post.title}</CardTitle>
+                <span className="text-xs text-muted-foreground bg-muted px-2 py-1 rounded">
+                  #{post.post_id}
+                </span>
+              </div>
+              <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                <span>{post.profile?.nickname || post.profile?.phone || '匿名用户'}</span>
+                <span>{format(new Date(post.created_at), 'yyyy-MM-dd HH:mm', { locale: zhCN })}</span>
+                <span>浏览 {post.view_count}</span>
+              </div>
+            </div>
+            {canDeletePost() && (
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={handleDeletePost}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-4">
+            {/* 引用的题目 */}
+            {referencedQuestion && (
+              <div className="border-l-4 border-primary pl-4 py-3 bg-muted/30 rounded-r-lg">
+                <h4 className="text-sm font-semibold mb-3 text-primary">📚 引用的题目</h4>
+                {referencedQuestion.question_image && (
+                  <div className="mb-3">
+                    <img
+                      src={referencedQuestion.question_image}
+                      alt="题目"
+                      className="max-w-full rounded border cursor-pointer hover:opacity-90 transition-opacity"
+                      onClick={() => window.open(referencedQuestion.question_image!, '_blank')}
+                    />
+                  </div>
+                )}
+                {referencedQuestion.question_text && (
+                  <div>
+                    <p className="text-xs font-medium text-muted-foreground mb-1">题目内容</p>
+                    <div className="text-sm">
+                      <LatexRenderer content={referencedQuestion.question_text} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 帖子内容 */}
+            {post.content && (
+              <div>
+                <h4 className="text-sm font-semibold mb-2 text-muted-foreground">💬 内容</h4>
+                <div className="prose prose-sm max-w-none dark:prose-invert">
+                  <LatexRenderer content={post.content} />
+                </div>
+              </div>
+            )}
+
+            {/* 解题过程 */}
+            {post.solution && (
+              <div className="border-t pt-4">
+                <h4 className="text-sm font-semibold mb-2 text-primary">📝 解题过程</h4>
+                <div className="prose prose-sm max-w-none dark:prose-invert bg-muted/30 p-3 rounded">
+                  <LatexRenderer content={post.solution} />
+                </div>
+              </div>
+            )}
+
+            {/* 答案 */}
+            {post.answer && (
+              <div>
+                <h4 className="text-sm font-semibold mb-2 text-primary">💡 答案</h4>
+                <div className="prose prose-sm max-w-none dark:prose-invert bg-primary/10 p-3 rounded font-medium">
+                  <LatexRenderer content={post.answer} />
+                </div>
+              </div>
+            )}
+
+            {/* 标签 */}
+            {post.tags && post.tags.length > 0 && (
+              <div className="border-t pt-4">
+                <h4 className="text-sm font-semibold mb-2 text-muted-foreground">🏷️ 标签</h4>
+                <div className="flex flex-wrap gap-2">
+                  {post.tags.map((tag, idx) => (
+                    <span
+                      key={idx}
+                      className="px-3 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded-full text-sm font-medium"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 帖子图片 */}
+          {post.images && post.images.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
+              {post.images.map((imageUrl, idx) => (
+                <div key={idx} className="relative aspect-video border rounded-lg overflow-hidden">
+                  <img
+                    src={imageUrl}
+                    alt={`图片 ${idx + 1}`}
+                    className="w-full h-full object-cover cursor-pointer hover:opacity-90 transition-opacity"
+                    onClick={() => window.open(imageUrl, '_blank')}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle>发表评论</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <Textarea
+            placeholder="写下你的评论..."
+            value={newComment}
+            onChange={(e) => setNewComment(e.target.value)}
+            className="min-h-[100px]"
+          />
+          <Button onClick={handleAddComment}>
+            发表评论
+          </Button>
+        </CardContent>
+      </Card>
+
+      <div className="space-y-4">
+        <h3 className="text-lg font-semibold">
+          评论 ({comments.length})
+        </h3>
+        {comments.length === 0 ? (
+          <Card>
+            <CardContent className="py-8 text-center text-muted-foreground">
+              暂无评论，快来发表第一条评论吧！
+            </CardContent>
+          </Card>
+        ) : (
+          comments.map((comment) => (
+            <Card key={comment.id}>
+              <CardContent className="pt-6">
+                <div className="flex items-start justify-between mb-2">
+                  <div className="flex items-center gap-4 text-sm text-muted-foreground">
+                    <span className="font-medium text-foreground">
+                      {comment.profile?.nickname || comment.profile?.phone || '匿名用户'}
+                    </span>
+                    <span>{format(new Date(comment.created_at), 'yyyy-MM-dd HH:mm', { locale: zhCN })}</span>
+                  </div>
+                  {canDeleteComment(comment) && (
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      onClick={() => handleDeleteComment(comment.id)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+                <p className="whitespace-pre-wrap">{comment.content}</p>
+              </CardContent>
+            </Card>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
